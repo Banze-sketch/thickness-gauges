@@ -1,0 +1,698 @@
+<!DOCTYPE html>
+<!--
+AppleTree Demo (Single-File App)
+================================
+README / Demo Steps
+1) Open this file in a browser.
+2) Choose a role from the top selector:
+   - Teacher: create Good Apple / Growth Apple records for learners.
+   - Parent: review child dashboard, apples, notifications, and add private comments on Growth Apples.
+   - Admin: edit school value categories, reset demo data, export CSV report.
+3) Teacher demo:
+   - Select learner and create Growth Apple(s). App enforces max 2 Growth Apples per learner per day.
+   - Add two Good Apples to see one Growth Apple cancelled by business rule.
+   - Mark "Improvement recorded" in Growth list and trigger expiration checks.
+4) Parent demo:
+   - Select child, inspect weekly summary, notifications, and message thread.
+   - Add private comment on Growth Apple (stored as private parent comment).
+5) Admin demo:
+   - Add/remove school value categories.
+   - Export CSV.
+   - Reset demo data.
+
+Acceptance Checklist
+- [x] Single-file app (`index.html`) with inline CSS/JS and no external deps.
+- [x] Roles: Teacher / Parent / Admin via selector (no auth).
+- [x] Teacher can award Good/Growth Apples with category, note, prompt, private flag.
+- [x] Growth Apple limit: max 2 per learner per day.
+- [x] Good Apples can cancel Growth Apples (2 good => 1 growth cancelled).
+- [x] Parent dashboard: weekly summary, apples list, notifications, private growth comments.
+- [x] Admin can manage rule/value list, reset demo data, export CSV.
+- [x] Growth apples can expire after 14 days when improvement is recorded.
+- [x] Trend chart included (inline SVG).
+- [x] In-app teacher↔parent message thread included.
+- [x] localStorage persistence and preloaded mock data (3 learners, 2 teachers, 1 admin).
+-->
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AppleTree Demo</title>
+  <style>
+    :root {
+      --bg: #fff;
+      --fg: #111;
+      --muted: #666;
+      --line: #ddd;
+      --card: #fafafa;
+      --ok: #0a7;
+      --warn: #b85;
+      --bad: #a33;
+      --radius: 12px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--fg);
+      line-height: 1.4;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      background: rgba(255,255,255,0.95);
+      backdrop-filter: blur(6px);
+      border-bottom: 1px solid var(--line);
+      padding: 12px 16px;
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    h1 {
+      font-size: 1.1rem;
+      margin: 0;
+      letter-spacing: 0.2px;
+    }
+    main {
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 16px;
+      display: grid;
+      gap: 16px;
+    }
+    .row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 12px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 12px;
+    }
+    .card h2, .card h3 {
+      margin: 0 0 8px;
+      font-size: 1rem;
+    }
+    label { font-size: 0.9rem; display: block; margin-top: 8px; }
+    input, select, textarea, button {
+      width: 100%;
+      margin-top: 4px;
+      padding: 8px;
+      border-radius: 10px;
+      border: 1px solid #bbb;
+      font: inherit;
+      background: #fff;
+      color: inherit;
+    }
+    textarea { min-height: 74px; resize: vertical; }
+    button {
+      cursor: pointer;
+      transition: 0.2s;
+    }
+    button:hover { filter: brightness(0.97); }
+    .btn-primary { background: #111; color: #fff; border-color: #111; }
+    .small { font-size: 0.83rem; color: var(--muted); }
+    .pill {
+      display: inline-block;
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      border: 1px solid var(--line);
+      margin-right: 6px;
+      margin-bottom: 6px;
+      background: #fff;
+    }
+    .apple-item {
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: #fff;
+      padding: 8px;
+      margin-top: 8px;
+    }
+    .good { border-left: 4px solid var(--ok); }
+    .growth { border-left: 4px solid var(--warn); }
+    .cancelled { opacity: 0.62; }
+    .expired { opacity: 0.62; text-decoration: line-through; }
+    .notif {
+      border-bottom: 1px solid var(--line);
+      padding: 8px 0;
+    }
+    .msg {
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 8px;
+      margin-top: 8px;
+      background: #fff;
+    }
+    .right { text-align: right; }
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      border: 0;
+    }
+    @media (max-width: 680px) {
+      header { align-items: flex-start; }
+      h1 { width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>🍎 AppleTree</h1>
+    <label>Role
+      <select id="roleSelect" aria-label="Role selector">
+        <option>Teacher</option>
+        <option>Parent</option>
+        <option>Admin</option>
+      </select>
+    </label>
+    <label id="actorWrap">Signed-in as
+      <select id="actorSelect" aria-label="Actor selector"></select>
+    </label>
+    <div class="small" id="statusText" aria-live="polite"></div>
+  </header>
+
+  <main id="app" aria-live="polite"></main>
+
+  <script>
+    // ===== 1) PLAN: Data model + components =====
+    // Data model in localStorage:
+    // {
+    //   users: [{id,name,role,children?}],
+    //   learners: [{id,name,parentId}],
+    //   rules: { values:[...], growthLimitPerDay:2, expireDays:14, goodToCancel:2 },
+    //   apples: [{id,learnerId,teacherId,type,category,note,prompt,private,isCancelled,improvementRecorded,createdAt,parentComments:[]}],
+    //   notifications: [{id,userId,text,createdAt,read}],
+    //   messages: [{id,learnerId,fromUserId,toUserId,text,createdAt}]
+    // }
+    // Components:
+    // - Shared header + role/actor selector
+    // - Teacher view: award form, apple list, message thread
+    // - Parent view: dashboard, notifications, private growth comment, thread
+    // - Admin view: manage values, reset, CSV export
+
+    const STORAGE_KEY = "appleTreeDemo_v1";
+
+    const now = () => new Date().toISOString();
+    const uid = (prefix) => prefix + "_" + Math.random().toString(36).slice(2, 10);
+    const fmt = (iso) => new Date(iso).toLocaleString();
+    const todayKey = () => new Date().toISOString().slice(0, 10);
+    const daysBetween = (a, b) => Math.floor((new Date(b) - new Date(a)) / (1000 * 60 * 60 * 24));
+
+    function mockData() {
+      const users = [
+        { id: "t1", name: "Ms. Kim", role: "Teacher" },
+        { id: "t2", name: "Mr. Diaz", role: "Teacher" },
+        { id: "p1", name: "Parent Lee", role: "Parent", children: ["l1"] },
+        { id: "p2", name: "Parent Khan", role: "Parent", children: ["l2"] },
+        { id: "p3", name: "Parent Noor", role: "Parent", children: ["l3"] },
+        { id: "a1", name: "Principal Shah", role: "Admin" }
+      ];
+
+      const learners = [
+        { id: "l1", name: "Ari Lee", parentId: "p1" },
+        { id: "l2", name: "Sam Khan", parentId: "p2" },
+        { id: "l3", name: "Mia Noor", parentId: "p3" }
+      ];
+
+      const rules = {
+        values: ["Respect", "Responsibility", "Kindness", "Teamwork"],
+        growthLimitPerDay: 2,
+        expireDays: 14,
+        goodToCancel: 2
+      };
+
+      const apples = [
+        {
+          id: uid("ap"), learnerId: "l1", teacherId: "t1", type: "Growth", category: "Respect",
+          note: "Interrupted peers during discussion.", prompt: "What can you try next time?",
+          private: true, isCancelled: false, improvementRecorded: false,
+          createdAt: new Date(Date.now() - 2 * 86400000).toISOString(), parentComments: []
+        },
+        {
+          id: uid("ap"), learnerId: "l1", teacherId: "t1", type: "Good", category: "Kindness",
+          note: "Helped a classmate with reading.", prompt: "", private: false,
+          isCancelled: false, improvementRecorded: false,
+          createdAt: new Date(Date.now() - 1 * 86400000).toISOString(), parentComments: []
+        },
+        {
+          id: uid("ap"), learnerId: "l2", teacherId: "t2", type: "Good", category: "Teamwork",
+          note: "Excellent collaboration in science lab.", prompt: "", private: false,
+          isCancelled: false, improvementRecorded: false,
+          createdAt: now(), parentComments: []
+        }
+      ];
+
+      const notifications = [
+        { id: uid("n"), userId: "p1", text: "New Growth Apple for Ari Lee.", createdAt: now(), read: false },
+        { id: uid("n"), userId: "t1", text: "Parent Lee commented privately.", createdAt: now(), read: false }
+      ];
+
+      const messages = [
+        { id: uid("m"), learnerId: "l1", fromUserId: "t1", toUserId: "p1", text: "Let's support Ari with turn-taking this week.", createdAt: now() },
+        { id: uid("m"), learnerId: "l1", fromUserId: "p1", toUserId: "t1", text: "Thank you, we'll practice at home too.", createdAt: now() }
+      ];
+
+      return { users, learners, rules, apples, notifications, messages };
+    }
+
+    function loadState() {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) return JSON.parse(raw);
+      const seed = mockData();
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(seed));
+      return seed;
+    }
+
+    let state = loadState();
+
+    function saveState() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    }
+
+    function notify(userId, text) {
+      state.notifications.unshift({ id: uid("n"), userId, text, createdAt: now(), read: false });
+    }
+
+    function visibleApplesForParent(parentId) {
+      const learnerIds = state.learners.filter(l => l.parentId === parentId).map(l => l.id);
+      return state.apples.filter(a => learnerIds.includes(a.learnerId));
+    }
+
+    function applyBusinessRules() {
+      // Good apples cancel growth apples: every 2 good -> cancel oldest active growth for learner.
+      const byLearner = {};
+      for (const learner of state.learners) {
+        const apples = state.apples.filter(a => a.learnerId === learner.id)
+          .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+        let goodCount = 0;
+        for (const a of apples) if (a.type === "Good") goodCount++;
+        let cancelSlots = Math.floor(goodCount / state.rules.goodToCancel);
+
+        for (const a of apples) {
+          if (a.type === "Growth" && !a.isCancelled && cancelSlots > 0) {
+            a.isCancelled = true;
+            cancelSlots--;
+          }
+        }
+      }
+
+      // Expire Growth apples after N days if improvement recorded.
+      for (const a of state.apples) {
+        if (a.type !== "Growth") continue;
+        if (a.improvementRecorded && !a.isExpired) {
+          if (daysBetween(a.createdAt, now()) >= state.rules.expireDays) {
+            a.isExpired = true;
+          }
+        }
+      }
+    }
+
+    function countActiveGrowth(learnerId) {
+      return state.apples.filter(a => a.learnerId === learnerId && a.type === "Growth" && !a.isCancelled && !a.isExpired).length;
+    }
+
+    function weeklySummary(learnerId) {
+      const since = Date.now() - 7 * 86400000;
+      const weekly = state.apples.filter(a => a.learnerId === learnerId && new Date(a.createdAt).getTime() >= since);
+      const good = weekly.filter(a => a.type === "Good").length;
+      const growth = weekly.filter(a => a.type === "Growth").length;
+      return { good, growth, total: weekly.length };
+    }
+
+    function trendData(learnerId) {
+      const days = 7;
+      const out = [];
+      for (let i = days - 1; i >= 0; i--) {
+        const date = new Date(Date.now() - i * 86400000).toISOString().slice(0, 10);
+        const dayApples = state.apples.filter(a => a.learnerId === learnerId && a.createdAt.slice(0, 10) === date);
+        out.push({
+          date,
+          good: dayApples.filter(a => a.type === "Good").length,
+          growth: dayApples.filter(a => a.type === "Growth").length
+        });
+      }
+      return out;
+    }
+
+    const app = document.getElementById("app");
+    const roleSelect = document.getElementById("roleSelect");
+    const actorSelect = document.getElementById("actorSelect");
+    const statusText = document.getElementById("statusText");
+
+    function currentActor() {
+      return state.users.find(u => u.id === actorSelect.value);
+    }
+
+    function renderActorOptions() {
+      const role = roleSelect.value;
+      const users = state.users.filter(u => u.role === role);
+      actorSelect.innerHTML = users.map(u => `<option value="${u.id}">${u.name}</option>`).join("");
+    }
+
+    function renderTrendSvg(learnerId) {
+      const data = trendData(learnerId);
+      const max = Math.max(1, ...data.map(d => Math.max(d.good, d.growth)));
+      const w = 360, h = 120, pad = 20;
+      const step = (w - pad * 2) / (data.length - 1);
+      const toY = (v) => h - pad - (v / max) * (h - pad * 2);
+
+      const line = (key) => data.map((d, i) => `${pad + i * step},${toY(d[key])}`).join(" ");
+
+      return `
+        <svg viewBox="0 0 ${w} ${h}" width="100%" height="140" role="img" aria-label="7 day trend chart">
+          <line x1="${pad}" y1="${h-pad}" x2="${w-pad}" y2="${h-pad}" stroke="#ccc" />
+          <polyline points="${line("good")}" fill="none" stroke="#0a7" stroke-width="2" />
+          <polyline points="${line("growth")}" fill="none" stroke="#b85" stroke-width="2" />
+        </svg>
+        <div class="small"><span class="pill">Good</span><span class="pill">Growth</span></div>
+      `;
+    }
+
+    function renderTeacher(actor) {
+      const learnerOptions = state.learners.map(l => `<option value="${l.id}">${l.name}</option>`).join("");
+      app.innerHTML = `
+        <section class="row">
+          <article class="card">
+            <h2>Award Apple</h2>
+            <label>Learner<select id="teacherLearner">${learnerOptions}</select></label>
+            <label>Type<select id="appleType"><option>Good</option><option>Growth</option></select></label>
+            <label>Category<select id="appleCategory">${state.rules.values.map(v => `<option>${v}</option>`).join("")}</select></label>
+            <label>Note (optional)<textarea id="appleNote"></textarea></label>
+            <label>Reflection prompt<textarea id="applePrompt" placeholder="Prompt for learner reflection"></textarea></label>
+            <label><input type="checkbox" id="applePrivate" /> Private</label>
+            <button id="awardBtn" class="btn-primary">Save Apple</button>
+            <div id="teacherMsg" class="small"></div>
+          </article>
+          <article class="card">
+            <h2>Message Parent</h2>
+            <label>Learner<select id="msgLearner">${learnerOptions}</select></label>
+            <label>Message<textarea id="msgText"></textarea></label>
+            <button id="sendMsgBtn">Send</button>
+            <div id="thread"></div>
+          </article>
+        </section>
+        <section class="card">
+          <h2>Learner Apples</h2>
+          <label>View learner<select id="viewLearner">${learnerOptions}</select></label>
+          <div id="learnerApples"></div>
+        </section>
+      `;
+
+      const teacherLearner = document.getElementById("teacherLearner");
+      const viewLearner = document.getElementById("viewLearner");
+      const msgLearner = document.getElementById("msgLearner");
+
+      function refreshList() {
+        const learnerId = viewLearner.value;
+        const items = state.apples
+          .filter(a => a.learnerId === learnerId)
+          .sort((a,b) => new Date(b.createdAt) - new Date(a.createdAt));
+        document.getElementById("learnerApples").innerHTML = items.map(a => `
+          <div class="apple-item ${a.type === "Good" ? "good" : "growth"} ${a.isCancelled ? "cancelled" : ""} ${a.isExpired ? "expired" : ""}">
+            <strong>${a.type} Apple</strong> · ${a.category} · ${fmt(a.createdAt)}
+            <div>${a.note || "(no note)"}</div>
+            ${a.prompt ? `<div class="small">Prompt: ${a.prompt}</div>` : ""}
+            <div class="small">Private: ${a.private ? "Yes" : "No"} | Cancelled: ${a.isCancelled ? "Yes" : "No"} | Expired: ${a.isExpired ? "Yes" : "No"}</div>
+            ${a.type === "Growth" ? `<label><input data-id="${a.id}" class="improveCheck" type="checkbox" ${a.improvementRecorded ? "checked" : ""}/> Improvement recorded</label>` : ""}
+          </div>
+        `).join("") || '<p class="small">No apples yet.</p>';
+
+        document.querySelectorAll('.improveCheck').forEach(el => {
+          el.addEventListener('change', (e) => {
+            const item = state.apples.find(x => x.id === e.target.dataset.id);
+            item.improvementRecorded = e.target.checked;
+            applyBusinessRules();
+            saveState();
+            render();
+          });
+        });
+      }
+
+      function refreshThread() {
+        const learnerId = msgLearner.value;
+        const learner = state.learners.find(l => l.id === learnerId);
+        const parent = state.users.find(u => u.id === learner.parentId);
+        const msgs = state.messages.filter(m => m.learnerId === learnerId).sort((a,b)=>new Date(a.createdAt)-new Date(b.createdAt));
+        document.getElementById("thread").innerHTML = `
+          <div class="small">Thread with ${parent.name}</div>
+          ${msgs.map(m => `<div class="msg ${m.fromUserId===actor.id?"right":""}"><div>${m.text}</div><div class="small">${state.users.find(u=>u.id===m.fromUserId).name} · ${fmt(m.createdAt)}</div></div>`).join("")}
+        `;
+      }
+
+      document.getElementById("awardBtn").addEventListener("click", () => {
+        const learnerId = teacherLearner.value;
+        const type = document.getElementById("appleType").value;
+        const todayGrowth = state.apples.filter(a => a.learnerId === learnerId && a.type === "Growth" && a.createdAt.slice(0,10) === todayKey()).length;
+        if (type === "Growth" && todayGrowth >= state.rules.growthLimitPerDay) {
+          document.getElementById("teacherMsg").textContent = "Growth Apple limit reached (max 2 per learner per day).";
+          return;
+        }
+
+        const apple = {
+          id: uid("ap"),
+          learnerId,
+          teacherId: actor.id,
+          type,
+          category: document.getElementById("appleCategory").value,
+          note: document.getElementById("appleNote").value.trim(),
+          prompt: document.getElementById("applePrompt").value.trim(),
+          private: document.getElementById("applePrivate").checked,
+          isCancelled: false,
+          isExpired: false,
+          improvementRecorded: false,
+          createdAt: now(),
+          parentComments: []
+        };
+
+        state.apples.push(apple);
+        const learner = state.learners.find(l => l.id === learnerId);
+        notify(learner.parentId, `New ${type} Apple for ${learner.name}.`);
+        applyBusinessRules();
+        saveState();
+        render();
+      });
+
+      document.getElementById("sendMsgBtn").addEventListener("click", () => {
+        const learnerId = msgLearner.value;
+        const learner = state.learners.find(l => l.id === learnerId);
+        const text = document.getElementById("msgText").value.trim();
+        if (!text) return;
+        state.messages.push({ id: uid("m"), learnerId, fromUserId: actor.id, toUserId: learner.parentId, text, createdAt: now() });
+        notify(learner.parentId, `Message from ${actor.name} about ${learner.name}.`);
+        saveState();
+        render();
+      });
+
+      viewLearner.addEventListener("change", refreshList);
+      msgLearner.addEventListener("change", refreshThread);
+      refreshList();
+      refreshThread();
+    }
+
+    function renderParent(actor) {
+      const children = state.learners.filter(l => l.parentId === actor.id);
+      const childOptions = children.map(l => `<option value="${l.id}">${l.name}</option>`).join("");
+
+      app.innerHTML = `
+        <section class="row">
+          <article class="card">
+            <h2>Child Dashboard</h2>
+            <label>Child<select id="childSel">${childOptions}</select></label>
+            <div id="summary"></div>
+            <div id="trend"></div>
+          </article>
+          <article class="card">
+            <h2>Notifications</h2>
+            <div id="parentNotifs"></div>
+          </article>
+        </section>
+        <section class="row">
+          <article class="card">
+            <h2>Apples</h2>
+            <div id="parentApples"></div>
+          </article>
+          <article class="card">
+            <h2>Teacher ↔ Parent Messages</h2>
+            <label>Message<textarea id="parentMsg"></textarea></label>
+            <button id="parentSend">Send</button>
+            <div id="parentThread"></div>
+          </article>
+        </section>
+      `;
+
+      function refreshParent() {
+        const learnerId = document.getElementById("childSel").value;
+        const learner = state.learners.find(l => l.id === learnerId);
+        const summary = weeklySummary(learnerId);
+        document.getElementById("summary").innerHTML = `
+          <p><span class="pill">Good: ${summary.good}</span><span class="pill">Growth: ${summary.growth}</span><span class="pill">Active Growth: ${countActiveGrowth(learnerId)}</span></p>
+          <p class="small">Weekly total apples: ${summary.total}</p>
+        `;
+        document.getElementById("trend").innerHTML = renderTrendSvg(learnerId);
+
+        const apples = state.apples.filter(a => a.learnerId === learnerId).sort((a,b)=>new Date(b.createdAt)-new Date(a.createdAt));
+        document.getElementById("parentApples").innerHTML = apples.map(a => `
+          <div class="apple-item ${a.type === "Good" ? "good" : "growth"} ${a.isCancelled ? "cancelled" : ""} ${a.isExpired ? "expired" : ""}">
+            <strong>${a.type} Apple</strong> · ${a.category} · ${fmt(a.createdAt)}
+            <div>${a.note || "(no note)"}</div>
+            ${a.type === "Growth" ? `
+              <details>
+                <summary>Private parent comment</summary>
+                <label class="sr-only" for="c_${a.id}">Comment</label>
+                <textarea id="c_${a.id}" placeholder="Add private, constructive comment"></textarea>
+                <button data-id="${a.id}" class="commentBtn">Save comment</button>
+                <div class="small">${(a.parentComments||[]).map(c=>`${fmt(c.createdAt)}: ${c.text}`).join("<br>") || "No comments yet"}</div>
+              </details>` : ""}
+          </div>
+        `).join("");
+
+        document.querySelectorAll('.commentBtn').forEach(btn => {
+          btn.addEventListener('click', (e) => {
+            const appleId = e.target.dataset.id;
+            const text = document.getElementById(`c_${appleId}`).value.trim();
+            if (!text) return;
+            const apple = state.apples.find(a => a.id === appleId);
+            apple.parentComments = apple.parentComments || [];
+            apple.parentComments.push({ userId: actor.id, text, createdAt: now() });
+            const teacher = state.users.find(u => u.id === apple.teacherId);
+            notify(teacher.id, `Private parent comment on Growth Apple for ${learner.name}.`);
+            saveState();
+            render();
+          });
+        });
+
+        const msgs = state.messages.filter(m => m.learnerId === learnerId).sort((a,b)=>new Date(a.createdAt)-new Date(b.createdAt));
+        document.getElementById("parentThread").innerHTML = msgs.map(m => `<div class="msg ${m.fromUserId===actor.id?"right":""}"><div>${m.text}</div><div class="small">${state.users.find(u=>u.id===m.fromUserId).name} · ${fmt(m.createdAt)}</div></div>`).join("");
+      }
+
+      const myNotifs = state.notifications.filter(n => n.userId === actor.id).slice(0, 8);
+      document.getElementById("parentNotifs").innerHTML = myNotifs.map(n => `<div class="notif">${n.text}<div class="small">${fmt(n.createdAt)}</div></div>`).join("") || '<p class="small">No notifications.</p>';
+
+      document.getElementById("parentSend").addEventListener("click", () => {
+        const learnerId = document.getElementById("childSel").value;
+        const learner = state.learners.find(l => l.id === learnerId);
+        const teacherId = state.apples.filter(a => a.learnerId === learnerId).slice(-1)[0]?.teacherId || "t1";
+        const text = document.getElementById("parentMsg").value.trim();
+        if (!text) return;
+        state.messages.push({ id: uid("m"), learnerId, fromUserId: actor.id, toUserId: teacherId, text, createdAt: now() });
+        notify(teacherId, `Message from ${actor.name} about ${learner.name}.`);
+        saveState();
+        render();
+      });
+
+      document.getElementById("childSel").addEventListener("change", refreshParent);
+      refreshParent();
+    }
+
+    function download(filename, text) {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv' }));
+      a.download = filename;
+      a.click();
+    }
+
+    function renderAdmin(actor) {
+      app.innerHTML = `
+        <section class="row">
+          <article class="card">
+            <h2>School Rules</h2>
+            <div id="valueList"></div>
+            <label>Add value<input id="newValue" placeholder="e.g. Integrity" /></label>
+            <button id="addValue">Add value</button>
+          </article>
+          <article class="card">
+            <h2>Data Tools</h2>
+            <button id="csvBtn">Export CSV Report</button>
+            <button id="resetBtn">Reset Demo Data</button>
+            <p class="small">Includes learners, apple type, category, status, and dates.</p>
+          </article>
+        </section>
+      `;
+
+      function refreshValues() {
+        document.getElementById("valueList").innerHTML = state.rules.values.map(v => `
+          <span class="pill">${v} <button data-v="${v}" class="delV" aria-label="Remove ${v}" style="width:auto;padding:2px 6px;margin-left:4px;">×</button></span>
+        `).join("");
+
+        document.querySelectorAll('.delV').forEach(btn => {
+          btn.addEventListener('click', (e) => {
+            const v = e.target.dataset.v;
+            state.rules.values = state.rules.values.filter(x => x !== v);
+            saveState();
+            render();
+          });
+        });
+      }
+
+      document.getElementById("addValue").addEventListener("click", () => {
+        const v = document.getElementById("newValue").value.trim();
+        if (!v || state.rules.values.includes(v)) return;
+        state.rules.values.push(v);
+        saveState();
+        render();
+      });
+
+      document.getElementById("csvBtn").addEventListener("click", () => {
+        const rows = [["Learner","Type","Category","Teacher","Private","Cancelled","Expired","CreatedAt"]];
+        for (const a of state.apples) {
+          const learner = state.learners.find(l => l.id === a.learnerId)?.name || a.learnerId;
+          const teacher = state.users.find(u => u.id === a.teacherId)?.name || a.teacherId;
+          rows.push([learner, a.type, a.category, teacher, a.private, a.isCancelled, !!a.isExpired, a.createdAt]);
+        }
+        const csv = rows.map(r => r.map(x => `"${String(x).replaceAll('"','""')}"`).join(",")).join("\n");
+        download("appletree-report.csv", csv);
+      });
+
+      document.getElementById("resetBtn").addEventListener("click", () => {
+        state = mockData();
+        saveState();
+        render();
+      });
+
+      refreshValues();
+    }
+
+    function render() {
+      applyBusinessRules();
+      saveState();
+
+      renderActorOptions();
+      const actor = currentActor();
+      statusText.textContent = actor ? `${actor.name} · ${actor.role}` : "No user";
+
+      if (!actor) {
+        app.innerHTML = '<div class="card">Select a role/user.</div>';
+        return;
+      }
+
+      if (actor.role === "Teacher") renderTeacher(actor);
+      if (actor.role === "Parent") renderParent(actor);
+      if (actor.role === "Admin") renderAdmin(actor);
+    }
+
+    roleSelect.addEventListener("change", () => {
+      renderActorOptions();
+      render();
+    });
+
+    actorSelect.addEventListener("change", render);
+
+    renderActorOptions();
+    render();
+
+    // ===== 3) TEST NOTES =====
+    // Manual acceptance checks are listed in the README block at top of file.
+  </script>
+</body>
+</html>
